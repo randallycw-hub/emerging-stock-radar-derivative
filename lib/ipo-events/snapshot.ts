@@ -72,7 +72,7 @@ export interface BuildIpoEventSnapshotInput {
 }
 
 type MutableRecord = IpoTimelineRecord & { eventMap: Map<string, IpoEvent> };
-type MergeableRecordField = "companyName" | "applicationDate" | "reviewDate" | "boardDate" | "contractDate" | "listingDate" | "provisionalUnderwritingPrice" | "finalUnderwritingPrice" | "underwriter";
+type MergeableRecordField = "companyName" | "applicationDate" | "reviewDate" | "boardDate" | "contractDate" | "listingDate" | "provisionalUnderwritingPrice" | "underwriter";
 
 const eventLabels: Record<IpoEventKind, string> = {
   application_submitted: "申請送件",
@@ -105,6 +105,27 @@ const ipoManifestSourceIds = new Set<IpoManifestSourceId>([
 export function buildIpoEventSnapshot(input: BuildIpoEventSnapshotInput): IpoEventSnapshot {
   const records = new Map<string, MutableRecord>();
   const applicationUnderwriterKeys = new Set<string>();
+  const finalPriceSources = new Map<MutableRecord, string>();
+
+  const mergeFinalPrice = (record: MutableRecord, row: { finalUnderwritingPrice: string | null; sourceRecordId: string }) => {
+    const existingPrice = record.finalUnderwritingPrice;
+    const incomingPrice = row.finalUnderwritingPrice;
+    if (isMissingValue(incomingPrice)) return;
+    if (!isMissingValue(existingPrice) && !equivalentDecimal(existingPrice, incomingPrice)) {
+      throw new TypeError(`IPO_SOURCE_CONFLICT:finalUnderwritingPrice ${JSON.stringify({
+        companyCode: record.companyCode,
+        market: record.market,
+        existingPrice,
+        incomingPrice,
+        existingSourceRecordId: finalPriceSources.get(record),
+        incomingSourceRecordId: row.sourceRecordId,
+      })}`);
+    }
+    if (isMissingValue(existingPrice)) {
+      record.finalUnderwritingPrice = incomingPrice;
+      finalPriceSources.set(record, row.sourceRecordId);
+    }
+  };
 
   for (const row of selectLatestApplicationAttempts([...input.twseApplications, ...input.tpexApplications])) {
     const record = getRecord(records, row.companyCode, row.companyName, row.market);
@@ -130,7 +151,7 @@ export function buildIpoEventSnapshot(input: BuildIpoEventSnapshotInput): IpoEve
     const record = getEvidenceRecord(records, row.companyCode, row.companyName, row.market);
     if (!isEvidenceForCurrentApplication(record, row.listingDate)) continue;
     mergeRecordValue(record, "listingDate", row.listingDate);
-    mergeRecordValue(record, "finalUnderwritingPrice", row.finalUnderwritingPrice);
+    mergeFinalPrice(record, row);
     mergeListingUnderwriter(
       record,
       row.underwriter,
@@ -144,7 +165,7 @@ export function buildIpoEventSnapshot(input: BuildIpoEventSnapshotInput): IpoEve
     if (!isEvidenceForCurrentApplication(record, row.auctionOpenDate)) continue;
     mergeSourceRow(record, "auction", row);
     mergeRecordValue(record, "listingDate", row.listingDate);
-    mergeRecordValue(record, "finalUnderwritingPrice", row.finalUnderwritingPrice);
+    mergeFinalPrice(record, row);
     mergePricingUnderwriter(
       record,
       row.underwriter,
@@ -165,7 +186,7 @@ export function buildIpoEventSnapshot(input: BuildIpoEventSnapshotInput): IpoEve
     mergeSourceRow(record, "publicOffering", row);
     mergeRecordValue(record, "listingDate", row.listingDate);
     mergeRecordValue(record, "provisionalUnderwritingPrice", row.provisionalUnderwritingPrice);
-    mergeRecordValue(record, "finalUnderwritingPrice", row.finalUnderwritingPrice);
+    mergeFinalPrice(record, row);
     mergePricingUnderwriter(
       record,
       row.underwriter,
@@ -514,8 +535,8 @@ function mergeRecordValue(record: MutableRecord, field: MergeableRecordField, va
   if (isMissingValue(value)) return;
   const existing = record[field];
   if (!isMissingValue(existing) && existing !== value) {
-    if ((field === "provisionalUnderwritingPrice" || field === "finalUnderwritingPrice")
-      && equivalentDecimal(existing, value)) return;
+    if (field === "provisionalUnderwritingPrice" && equivalentDecimal(existing, value)) return;
+    if (field === "underwriter" && equivalentUnderwriter(existing, value)) return;
     throw new TypeError(`IPO_SOURCE_CONFLICT:${field}`);
   }
   record[field] = value;
@@ -620,8 +641,14 @@ function equivalentDecimal(left: string, right: string): boolean {
 }
 
 function equivalentUnderwriter(left: string, right: string): boolean {
-  return left.normalize("NFKC").replaceAll(/\s+/gu, "")
-    === right.normalize("NFKC").replaceAll(/\s+/gu, "");
+  const brokerIdentity = (value: string) => {
+    const name = value.normalize("NFKC").replaceAll(/\s+/gu, "");
+    // TWSE records 群益 as the surviving broker, code 9100, listed today as 群益金鼎.
+    // https://dsp.twse.com.tw/brokerClose/list/Close?max=10&offset=70
+    // https://dsp.twse.com.tw/page/security.html
+    return name === "群益" ? "群益金鼎" : name;
+  };
+  return brokerIdentity(left) === brokerIdentity(right);
 }
 
 function compareEvents(left: IpoEvent, right: IpoEvent): number {

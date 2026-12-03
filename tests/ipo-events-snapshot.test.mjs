@@ -727,3 +727,51 @@ test("fails closed on downstream underwriter conflicts when the application has 
     );
   }
 });
+
+test("recognizes the verified TWSE broker alias without rewriting original 7801 notices", () => {
+  const identity = { companyCode: "7801", companyName: "華芸科技", market: "上櫃" };
+  const auction = {
+    ...identity, bidStartDate: "2026-12-03", bidEndDate: "2026-12-07",
+    auctionOpenDate: "2026-12-09", listingDate: "2026-12-18",
+    minimumBidPrice: "40", finalUnderwritingPrice: null, underwriter: "群益",
+    cancelled: false, sourceRecordId: "TWSE:auction:7801:2026-12-09",
+  };
+  const publicOffering = {
+    ...identity, subscriptionStartDate: "2026-12-08", subscriptionEndDate: "2026-12-10",
+    drawDate: "2026-12-14", listingDate: "2026-12-18",
+    provisionalUnderwritingPrice: "45.2", finalUnderwritingPrice: null, underwriter: "群益金鼎",
+    cancelled: false, sourceRecordId: "TWSE:public-offering:7801:2026-12-14",
+  };
+  const base = snapshotInput({
+    tpexApplications: [{ ...identity, applicationDate: "2026-04-22", reviewDate: "2026-06-09",
+      boardDate: "2026-06-26", contractDate: "2026-07-02", listingDate: null,
+      underwriter: "群益金鼎", note: "", sourceRecordId: "TPEx:7801:2026-04-22" }],
+    tpexListings: [],
+    auctions: [auction],
+    publicOfferings: [publicOffering],
+    generatedAt: "2026-12-03T15:45:00+08:00",
+    dataDate: "2026-12-03",
+  });
+  const [record] = buildIpoEventSnapshot(base).records;
+  assert.equal(record.underwriter, "群益金鼎");
+  assert.equal(record.auction.underwriter, "群益");
+  assert.equal(record.publicOffering.underwriter, "群益金鼎");
+  assert.throws(() => buildIpoEventSnapshot({
+    ...base, publicOfferings: [{ ...publicOffering, underwriter: "群益期貨" }],
+  }), /IPO_SOURCE_CONFLICT:underwriter/);
+  assert.throws(() => buildIpoEventSnapshot({
+    ...base,
+    auctions: [{ ...auction, finalUnderwritingPrice: "45.20" }],
+    publicOfferings: [{ ...publicOffering, finalUnderwritingPrice: "46" }],
+  }), (error) => {
+    const prefix = "IPO_SOURCE_CONFLICT:finalUnderwritingPrice ";
+    assert.equal(error.message.startsWith(prefix), true);
+    assert.deepEqual(JSON.parse(error.message.slice(prefix.length)), {
+      companyCode: "7801", market: "上櫃",
+      existingPrice: "45.20", incomingPrice: "46",
+      existingSourceRecordId: auction.sourceRecordId,
+      incomingSourceRecordId: publicOffering.sourceRecordId,
+    });
+    return true;
+  });
+});

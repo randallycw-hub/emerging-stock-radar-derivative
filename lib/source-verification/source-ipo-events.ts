@@ -132,6 +132,7 @@ export function parseTwseAuctionSource(payload: unknown): IpoAuctionSourceRow[] 
     if (!market) return [];
     const companyCode = requiredCompanyCode(row["證券代號"], "companyCode");
     const auctionOpenDate = requiredOfficialDate(row["開標日期"], "auctionDate");
+    const reportedFinalPrice = optionalDecimal(row["實際承銷價格(元)"], "underwritingPrice");
     return [{
       companyCode,
       companyName: requiredText(row["證券名稱"], "companyName"),
@@ -141,7 +142,10 @@ export function parseTwseAuctionSource(payload: unknown): IpoAuctionSourceRow[] 
       auctionOpenDate,
       listingDate: optionalOfficialDate(row["撥券日期(上市、上櫃日期)"], "listingDate"),
       minimumBidPrice: optionalDecimal(row["最低投標價格(元)"], "minimumBidPrice"),
-      finalUnderwritingPrice: optionalDecimal(row["實際承銷價格(元)"], "underwritingPrice"),
+      // TWSE publishes zero before a pending auction determines a price.
+      finalUnderwritingPrice: reportedFinalPrice !== null && /^0+(?:\.0+)?$/.test(reportedFinalPrice)
+        ? null
+        : reportedFinalPrice,
       underwriter: optionalText(row["主辦券商"]) ?? "",
       cancelled: optionalText(row["取消競價拍賣(流標或取消)"]) !== undefined,
       sourceRecordId: `TWSE:auction:${companyCode}:${auctionOpenDate}`,

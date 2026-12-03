@@ -120,3 +120,17 @@ test("TWSE table parsers accept only strictly validated live metadata", async ()
   }
   assert.throws(() => parseTwsePublicOfferingSource({ ...publicForm, unexpected: true }), /unknown key/);
 });
+
+test("TWSE pending-auction zero is not a final underwriting price", async () => {
+  const source = await fixture("twse-auction.json");
+  const priceIndex = source.fields.indexOf("實際承銷價格(元)");
+  for (const placeholder of ["0", "0.0000"]) {
+    const auction = structuredClone(source);
+    auction.data[0][priceIndex] = placeholder;
+    const [record] = parseTwseAuctionSource(auction);
+    assert.equal(record.finalUnderwritingPrice, null);
+    assert.equal(record.minimumBidPrice, "42.8");
+  }
+  const [record] = parseTwseAuctionSource(source);
+  assert.equal(record.finalUnderwritingPrice, "50.5000");
+});
