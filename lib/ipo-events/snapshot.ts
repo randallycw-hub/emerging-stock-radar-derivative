@@ -644,8 +644,6 @@ function equivalentUnderwriter(left: string, right: string): boolean {
   const brokerIdentity = (value: string) => {
     const name = value.normalize("NFKC").replaceAll(/\s+/gu, "");
     // TWSE records 群益 as the surviving broker, code 9100, listed today as 群益金鼎.
-    // https://dsp.twse.com.tw/brokerClose/list/Close?max=10&offset=70
-    // https://dsp.twse.com.tw/page/security.html
     return name === "群益" ? "群益金鼎" : name;
   };
   return brokerIdentity(left) === brokerIdentity(right);
